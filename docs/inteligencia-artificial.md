@@ -1,5 +1,7 @@
 # Inteligencia artificial
 
+> **En desarrollo (rama `AI-develope`):** el paso a dos modelos (detector de objetos + clasificador de escena) está planeado en [ia/plan-modelos.md](ia/plan-modelos.md). Lo que sigue describe el modelo actual, `Aria.keras`.
+
 ## El modelo
 
 - **Archivo:** `Artificial_Intelligence/Aria.keras`, de unos 8 MB, en formato Keras 3.

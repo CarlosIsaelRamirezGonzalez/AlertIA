@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>AlertIA · Arquitectura recomendada para el modelo</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 20mm 16mm; }
+  body { font: 10.5pt/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1b1b1b; margin: 0; }
+  h1 { font-size: 22pt; margin: 0 0 2mm; letter-spacing: -0.01em; }
+  h2 { font-size: 14pt; margin: 9mm 0 3mm; padding-bottom: 1.5mm; border-bottom: 1.5px solid #1b1b1b; break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 5mm 0 1.5mm; break-after: avoid; }
+  p { margin: 0 0 2.5mm; }
+  .meta { color: #666; font-size: 9.5pt; margin-bottom: 8mm; }
+  table { border-collapse: collapse; width: 100%; margin: 2mm 0 4mm; font-size: 9.5pt; break-inside: avoid; }
+  th, td { text-align: left; vertical-align: top; padding: 1.6mm 2mm; border-bottom: 1px solid #ddd; }
+  th { background: #f1efe9; font-weight: 600; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .box { border: 1px solid #c9c4b8; background: #faf9f6; padding: 3mm 4mm; margin: 3mm 0 4mm; break-inside: avoid; }
+  .box strong { display: block; margin-bottom: 1mm; }
+  ul, ol { margin: 0 0 3mm; padding-left: 5mm; }
+  li { margin-bottom: 1.2mm; }
+  code { font: 9.3pt "SF Mono", Menlo, monospace; background: #f1efe9; padding: 0 1mm; border-radius: 2px; }
+  pre { font: 8.8pt/1.45 "SF Mono", Menlo, monospace; background: #f1efe9; padding: 3mm; border-radius: 2px; white-space: pre-wrap; break-inside: avoid; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .small { font-size: 9pt; color: #555; }
+  .pill { display: inline-block; border: 1px solid #1b1b1b; border-radius: 2px; padding: 0 1.5mm; font-size: 8.5pt; margin-right: 1mm; }
+  .page-break { break-before: page; }
+</style>
+</head>
+<body>
+
+<h1>AlertIA: qué arquitectura usar para el modelo</h1>
+<p class="meta">Recomendación de arquitectura para rendimiento y exactitud · 9 de noviembre de 2026 · Basado en el repositorio
+<code>AlertIA</code>, el dataset <code>AlertIA-images</code> y el reporte de limpieza <code>AlertIA-limpio-reporte.json</code>.</p>
+
+<div class="box">
+  <strong>Resumen</strong>
+  <p>El modelo actual es una CNN entrenada desde cero que clasifica la imagen completa en 12 clases. Con unas 400 fotos por clase
+  y escenas con mucho ruido (una pistola pequeña dentro de una tienda), ese diseño aprende el fondo tanto como el objeto.
+  La recomendación es un sistema en <strong>dos niveles</strong>: un <strong>detector de objetos</strong> ligero (YOLO11n o
+  YOLO11s) para armas, fuego y personas en el suelo, que localiza lo que importa, y un <strong>clasificador multietiqueta</strong>
+  por transferencia (MobileNetV3-Large o EfficientNet-B0) para las escenas que no son un objeto (choque, pelea, pose amenazante).
+  En CPU, el detector corre a más de 20 cuadros por segundo y el clasificador a más de 60; exportados a ONNX o TFLite,
+  los dos juntos pesan menos de 20 MB. Se espera una mejora clara en falsas alarmas, sobre todo en armas, que es donde
+  más pesa el fondo.</p>
+</div>
+
+<h2>1. Lo que hay hoy</h2>
+
+<h3>1.1 El modelo</h3>
+<table>
+  <tr><th>Aspecto</th><th>Valor actual</th><th>Observación</th></tr>
+  <tr><td>Arquitectura</td><td>CNN propia: 10 capas Conv2D de 2×2 con BatchNorm, 5 MaxPooling, Flatten, Dense(32), softmax</td><td>Núcleos de 2×2 son poco comunes; ven muy poco contexto por capa</td></tr>
+  <tr><td>Entrada</td><td>256 × 256 × 3, escalada de 0 a 1</td><td>Sin aumento de datos en el script reconstruido</td></tr>
+  <tr><td>Salida</td><td>12 clases, softmax (una sola clase por imagen)</td><td>No puede decir "arma y persona herida" a la vez</td></tr>
+  <tr><td>Peso</td><td><code>Aria.keras</code>, 8.3 MB</td><td>Se carga una vez por proceso</td></tr>
+  <tr><td>Entrenamiento</td><td>Desde cero, Adam, 20 épocas con parada temprana, 20 % de validación</td><td>Sin pesos preentrenados: con este tamaño de dataset es la mayor desventaja</td></tr>
+  <tr><td>Uso en la app</td><td>Clasifica cada cuadro de cada cámara en un hilo, con pausas de 0.5–1 s</td><td>Confirma una amenaza si se repite 10 a 30 veces con ≥ 95 % de certeza</td></tr>
+</table>
+
+<h3>1.2 El dataset (revisión general, sin abrir las imágenes una por una)</h3>
+<p>7 763 archivos en 14 carpetas; 6 934 pasan la limpieza (sin duplicados, sin conflictos entre clases, sin basura).
+Formatos: 60 % JPEG, 29 % PNG, 10 % WebP, el resto AVIF y GIF. Resolución mediana 750 × 481 px, 70 % horizontales.
+El 12 % de las imágenes tiene menos de 224 px de lado corto (sobre todo en Choques e Incendios), y solo 12 tienen menos de 128 px.</p>
+
+<table>
+  <tr><th>Clase</th><th class="n">Limpias</th><th>Tipo de señal</th><th>Qué modelo la ve mejor</th></tr>
+  <tr><td>Arma blanca</td><td class="n">395</td><td>Objeto pequeño</td><td>Detector</td></tr>
+  <tr><td>Arma corta</td><td class="n">355</td><td>Objeto pequeño</td><td>Detector</td></tr>
+  <tr><td>Arma larga</td><td class="n">344</td><td>Objeto mediano</td><td>Detector</td></tr>
+  <tr><td>Encañonamiento</td><td class="n">428</td><td>Arma + persona apuntada (relación)</td><td>Detector + regla (arma cerca de persona)</td></tr>
+  <tr><td>Incendio</td><td class="n">1 461</td><td>Región grande de textura</td><td>Detector (fuego/humo) o clasificador; ambos funcionan</td></tr>
+  <tr><td>Persona herida</td><td class="n">656</td><td>Persona en el suelo / sangre</td><td>Detector (persona tirada) + clasificador</td></tr>
+  <tr><td>Ataque de perro</td><td class="n">355</td><td>Perro + persona, interacción</td><td>Clasificador multietiqueta</td></tr>
+  <tr><td>Choques</td><td class="n">836</td><td>Escena completa</td><td>Clasificador</td></tr>
+  <tr><td>Golpe / Patada / Forcejeos</td><td class="n">376 / 376 / 392</td><td>Acción (movimiento)</td><td>Clasificador de escena como "pelea"; a futuro, video</td></tr>
+  <tr><td>Poses amenazantes</td><td class="n">268</td><td>Postura</td><td>Clasificador; la clase más chica</td></tr>
+  <tr><td>Normalidad (negativos difíciles)</td><td class="n">692</td><td>Escenas parecidas sin riesgo</td><td>Negativos para los dos modelos</td></tr>
+</table>
+
+<p><strong>Tres hallazgos que condicionan la arquitectura:</strong></p>
+<ol>
+  <li><strong>529 imágenes estaban en dos o más clases</strong> (186 grupos, 165 de ellos idénticos byte a byte). Las combinaciones más
+  frecuentes tienen sentido: arma corta + arma larga (35), arma blanca + persona herida (29), ataque de perro + persona herida (18),
+  arma corta + encañonamiento (14). El problema no es el dato, es que una softmax de una sola clase no puede representarlo.</li>
+  <li><strong>Desbalance de 5 a 1</strong>: Incendio tiene 1 461 imágenes y Poses amenazantes 268. Sin pesos por clase, el modelo
+  aprende a decir "incendio".</li>
+  <li><strong>Ruido de fondo</strong>: las fotos vienen de internet, con tiendas, calles y personas alrededor del objeto. Un clasificador
+  de imagen completa asocia "estante" con "arma". Un detector solo aprende el recuadro de la pistola.</li>
+</ol>
+
+<h2 class="page-break">2. Arquitectura recomendada: dos niveles</h2>
+
+<pre>cámara ──► cuadro (3–5 por segundo, 640 px)
+             │
+             ├──► NIVEL 1 · Detector de objetos (YOLO11n/s, 640 px)
+             │       clases: arma_blanca, arma_corta, arma_larga, fuego, humo, persona, persona_en_suelo, perro
+             │       salida: recuadros + confianza
+             │       reglas: arma a &lt; 1.5 anchos de una persona ⇒ encañonamiento
+             │
+             └──► NIVEL 2 · Clasificador multietiqueta de escena (MobileNetV3-L o EfficientNet-B0, 224 px)
+                     etiquetas (sigmoide): choque, pelea, pose_amenazante, ataque_perro, persona_herida, incendio, normalidad
+                     solo se ejecuta si el detector encontró personas o cada N cuadros
+             │
+             ▼
+        Fusión + reglas de confirmación actuales (detection.py): N detecciones seguidas, ≥ umbral por clase,
+        3 minutos sin repetir el mismo aviso ──► notificación + correo</pre>
+
+<h3>2.1 Nivel 1: detector de objetos</h3>
+<table>
+  <tr><th>Opción</th><th>Parámetros</th><th>CPU (640 px, aprox.)</th><th>Cuándo elegirla</th></tr>
+  <tr><td><strong>YOLO11n</strong> (recomendado para empezar)</td><td>2.6 M</td><td>25–40 ms por cuadro</td><td>Varias cámaras en una sola máquina sin GPU</td></tr>
+  <tr><td>YOLO11s</td><td>9.4 M</td><td>60–90 ms</td><td>Si la "n" no alcanza en armas pequeñas y hay 1–2 cámaras</td></tr>
+  <tr><td>RT-DETR-L</td><td>32 M</td><td>Requiere GPU</td><td>Solo con servidor con GPU; mejor en objetos pequeños y escenas densas</td></tr>
+</table>
+<p>Entrénalo con transferencia desde los pesos COCO (ya conoce "persona", "perro", "cuchillo"), 100–150 épocas, imagen de 640 px,
+mosaico y aumentos fotométricos. Las clases de objeto se definen por lo que se puede dibujar en un recuadro: no "encañonamiento",
+sino "arma_corta" y "persona"; el encañonamiento sale de una regla geométrica (arma dentro o pegada a la caja de una persona,
+y la persona con los brazos arriba la detecta el clasificador si hace falta).</p>
+<p><strong>Costo de etiquetar:</strong> hay que dibujar cajas. Con 150–300 cajas por clase de objeto (unas 1 500 en total) ya se obtiene un
+detector útil; se pueden acelerar con un modelo preentrenado que proponga las cajas y una persona que las corrija (Label Studio o CVAT).</p>
+
+<h3>2.2 Nivel 2: clasificador multietiqueta por transferencia</h3>
+<table>
+  <tr><th>Opción</th><th>Parámetros</th><th>CPU (224 px)</th><th>Exactitud esperada en ImageNet (referencia)</th></tr>
+  <tr><td><strong>MobileNetV3-Large</strong> (recomendado)</td><td>5.4 M</td><td>10–15 ms</td><td>75.2 %</td></tr>
+  <tr><td>EfficientNet-B0</td><td>5.3 M</td><td>20–30 ms</td><td>77.1 %</td></tr>
+  <tr><td>EfficientNetV2-S</td><td>21 M</td><td>60–90 ms</td><td>83.9 %; úsala si hay GPU o pocas cámaras</td></tr>
+  <tr><td>CNN propia actual</td><td>~2 M</td><td>~15 ms</td><td>Sin preentrenar: parte de cero con 400 fotos por clase</td></tr>
+</table>
+<ul>
+  <li><strong>Cabeza multietiqueta:</strong> una sigmoide por etiqueta con <code>binary_crossentropy</code> en vez de softmax. Así las
+  529 imágenes "en conflicto" vuelven al dataset con dos etiquetas en lugar de descartarse.</li>
+  <li><strong>Dos fases:</strong> 5 épocas con la base congelada (solo la cabeza), luego 20–30 épocas con las últimas capas descongeladas
+  a tasa de aprendizaje baja (1e-4 o menor). Parada temprana por F1 macro, no por exactitud.</li>
+  <li><strong>Pesos por clase</strong> inversos a la frecuencia, o muestreo balanceado, para que Poses amenazantes (268) no quede enterrada por Incendio (1 461).</li>
+  <li><strong>Resolución:</strong> entrenar a 224 px desde el dataset limpio de 512 px. Subir a 320 px solo si la validación lo justifica.</li>
+</ul>
+
+<h3>2.3 Por qué no una sola red</h3>
+<p>Una sola CNN de imagen completa tendría que resolver tres problemas distintos a la vez: encontrar un objeto pequeño, entender una
+escena y reconocer una acción. El detector resuelve el primero mucho mejor y, de paso, explica su decisión (dibuja la caja).
+El clasificador se queda solo con lo que de verdad es "de escena". La fusión con las reglas actuales de <code>detection.py</code>
+casi no cambia: el detector aporta detecciones de arma/fuego y el clasificador las de choque/pelea/pose.</p>
+
+<h2 class="page-break">3. Datos: lo que hay que hacer antes de entrenar</h2>
+<ol>
+  <li><strong>Partición por grupos.</strong> Separar 70 / 15 / 15 por clase, pero manteniendo juntas las fotos casi duplicadas
+  (el reporte de limpieza ya las agrupa con la huella visual). Si una versión queda en entrenamiento y otra en prueba, la exactitud
+  sale inflada y no se nota hasta producción.</li>
+  <li><strong>Multietiqueta desde el origen.</strong> Exportar un <code>labels.csv</code> con varias etiquetas por imagen a partir de los
+  186 grupos de conflicto, en lugar de descartarlos.</li>
+  <li><strong>Aumentos que imiten una cámara de seguridad:</strong> recortes aleatorios, escala de grises con probabilidad 0.3,
+  reducción de resolución y vuelta a 224, desenfoque de movimiento, ruido gaussiano, compresión JPEG fuerte (calidad 30–60),
+  cambios de brillo y contraste, voltear horizontal. Nada de rotaciones grandes ni voltear vertical: una pistola al revés no es un caso real.</li>
+  <li><strong>Más negativos difíciles.</strong> Tiendas sin armas, gente apuntando con el celular o el dedo, luces rojas y vapor
+  que parecen fuego, personas acostadas que no están heridas. Es la carpeta que más baja las falsas alarmas.</li>
+  <li><strong>Limpieza de etiquetas con el propio modelo</strong> (<em>confident learning</em>, librería <code>cleanlab</code>): entrenar una
+  primera versión, predecir sobre lo que no vio y revisar a mano solo las imágenes donde el modelo contradice la etiqueta con mucha
+  seguridad. Suelen ser unas decenas, no miles.</li>
+  <li><strong>Carpeta general</strong> (25 capturas de pantalla): decidir si son una clase, negativos o pruebas; hoy está excluida.</li>
+</ol>
+
+<h2>4. Evaluación: cómo saber si mejoró</h2>
+<table>
+  <tr><th>Métrica</th><th>Para qué</th><th>Objetivo razonable</th></tr>
+  <tr><td>mAP@0.5 del detector</td><td>Calidad de las cajas por clase de objeto</td><td>≥ 0.75 en armas, ≥ 0.85 en fuego</td></tr>
+  <tr><td>F1 macro del clasificador</td><td>Promedia todas las clases por igual: castiga olvidar a la chica</td><td>≥ 0.80</td></tr>
+  <tr><td>Recall por clase de arma</td><td>En armas importa más no dejar pasar ninguna</td><td>≥ 0.90, aceptando más falsas alarmas que la regla de 10 cuadros filtra</td></tr>
+  <tr><td>Falsas alarmas por hora en video real</td><td>La única métrica que siente el usuario</td><td>Medirla en 24 h de video de una cámara normal; bajarla versión a versión</td></tr>
+  <tr><td>Matriz de confusión</td><td>Ver qué se confunde con qué (golpe/patada/forcejeo)</td><td>Decide si esas tres se unen en "pelea" en el modelo</td></tr>
+</table>
+<p>Fijar un <strong>umbral por clase</strong> en lugar del 95 % global: el detector de armas puede confirmar con 0.6 si la regla pide 10
+detecciones seguidas; el clasificador de choque puede exigir 0.9. Grad-CAM en el clasificador y las cajas del detector sirven para
+comprobar que el modelo mira el objeto y no el fondo.</p>
+
+<h2>5. Despliegue en la app</h2>
+<ul>
+  <li><strong>Exportar a ONNX</strong> (o TFLite int8 para el clasificador). ONNX Runtime en CPU es más rápido que cargar TensorFlow completo
+  y quita la dependencia de 500 MB del servidor. El detector YOLO11n en ONNX pesa ~10 MB; MobileNetV3 int8, ~3 MB.</li>
+  <li><strong>Analizar 3–5 cuadros por segundo por cámara</strong>, no todos. Es lo que ya hace la app con sus pausas; conviene hacerlo explícito.</li>
+  <li><strong>Un solo proceso de inferencia</strong> que reciba cuadros de todas las cámaras y los procese en lotes de 4–8. Hoy cada cámara tiene su
+  hilo y su llamada al modelo.</li>
+  <li><strong>Ejecutar el clasificador solo cuando haga falta</strong>: si el detector vio personas, o cada N cuadros. Ahorra la mitad del cómputo.</li>
+  <li><strong>Mantener las reglas de <code>detection.py</code></strong> como última capa: N detecciones seguidas, modo alerta de 20 s y 3 minutos sin repetir aviso. Son el filtro de falsas alarmas más barato que existe.</li>
+</ul>
+
+<h2>6. Plan por fases</h2>
+<table>
+  <tr><th>Fase</th><th>Qué se hace</th><th>Qué se obtiene</th><th>Esfuerzo</th></tr>
+  <tr><td>1 · Clasificador</td><td>MobileNetV3-Large multietiqueta sobre el dataset limpio, partición por grupos, pesos por clase, aumentos de cámara</td><td>Reemplazo directo de <code>Aria.keras</code>; mejor exactitud y la mitad de peso</td><td>2–3 días con una GPU prestada o Colab</td></tr>
+  <tr><td>2 · Detector</td><td>Etiquetar 1 500 cajas (armas, fuego, persona en suelo, perro) y entrenar YOLO11n</td><td>Armas con menos falsas alarmas; explicación visual de cada aviso</td><td>1 semana, la mayor parte etiquetando</td></tr>
+  <tr><td>3 · Fusión</td><td>Un proceso de inferencia en ONNX, lotes, umbral por clase, reglas actuales</td><td>Varias cámaras en una CPU</td><td>2–3 días</td></tr>
+  <tr><td>4 · Video (opcional)</td><td>Clips de 8–16 cuadros para golpe/patada/forcejeo con un modelo ligero (X3D-XS o MoViNet-A0)</td><td>Acciones distinguibles; requiere grabar video real</td><td>Depende de conseguir datos</td></tr>
+</table>
+
+<div class="box">
+  <strong>Si solo se puede hacer una cosa</strong>
+  <p>La fase 1. Cambiar la CNN desde cero por MobileNetV3-Large preentrenada, con salida multietiqueta y pesos por clase, es el cambio
+  con mejor relación entre esfuerzo y mejora: usa el dataset que ya está limpio, no requiere etiquetar cajas y la app lo carga igual
+  que hoy. El detector (fase 2) es lo que de verdad resuelve el ruido de fondo en armas, y conviene planearlo en cuanto la fase 1 esté en producción.</p>
+</div>
+
+<p class="small">Nota sobre las cifras: los tiempos de inferencia y las exactitudes de referencia son valores publicados por los autores de cada
+arquitectura (Ultralytics para YOLO11, Google para MobileNetV3 y EfficientNet) y varían según la CPU. Los conteos del dataset salen
+del reporte de limpieza generado con <code>clean_dataset.py</code>. Los objetivos de la sección 4 son metas de partida, no resultados medidos.</p>
+
+</body>
+</html>

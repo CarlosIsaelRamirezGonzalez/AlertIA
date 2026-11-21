@@ -76,3 +76,9 @@ AlertIA-images/
 *-limpio-reporte.json
 reporte-limpieza.json
 AlertIA-kaggle/
+
+# Reparto por modelo: lo genera Artificial_Intelligence/scripts/split_models.py
+AlertIA-modelos/
+_persona-eliminada/
+AlertIA-dataset/
+_para-borrar/

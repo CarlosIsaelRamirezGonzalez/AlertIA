@@ -1,0 +1,20 @@
+# Clases del detector de objetos (modelo 1), en formato Ultralytics YOLO.
+# El orden es el índice de cada clase; no lo cambies después de etiquetar.
+# Las rutas apuntan a la exportación de Roboflow ("YOLOv11"), que se guarda en
+# AlertIA-modelos/detector/exportado/ (fuera de git).
+
+path: ../../AlertIA-modelos/detector/exportado
+train: train/images
+val: valid/images
+test: test/images
+
+names:
+  0: arma_blanca
+  1: arma_corta
+  2: arma_larga
+  3: fuego
+  4: humo
+  5: persona
+  6: persona_en_suelo
+  7: perro
+  8: vehiculo_danado

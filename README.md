@@ -12,6 +12,7 @@ Es una aplicación web en **Flask** con **MongoDB**. Cada usuario registra sus c
 | [docs/decisiones.md](docs/decisiones.md) | Por qué cada modelo y cada tecnología |
 | [docs/instalacion.md](docs/instalacion.md) | Cómo instalarlo y correrlo |
 | [docs/inteligencia-artificial.md](docs/inteligencia-artificial.md) | El modelo, sus clases y los scripts para probarlo |
+| [docs/ia/plan-modelos.md](docs/ia/plan-modelos.md) | Plan de los nuevos modelos: detector, clasificador de escena, carpetas y validación |
 | [docs/problemas-conocidos.md](docs/problemas-conocidos.md) | Errores y riesgos encontrados en el código |
 | [docs/seguridad.md](docs/seguridad.md) | Manejo de secretos y credenciales |
 
