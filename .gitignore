@@ -64,7 +64,7 @@ ipython_config.py
 .env
 commands.txt
 
-# Notebooks: el código vive en Artificial_Intelligence/scripts
+# Notebooks
 *.ipynb
 
 # macOS
@@ -77,7 +77,7 @@ AlertIA-images/
 reporte-limpieza.json
 AlertIA-kaggle/
 
-# Reparto por modelo: lo genera Artificial_Intelligence/scripts/split_models.py
+# Datos locales: nunca se suben
 AlertIA-modelos/
 _persona-eliminada/
 AlertIA-dataset/

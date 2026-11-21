@@ -1,2 +1,0 @@
-Dear {{ user.username }}
-Your camera {{ camera_name }} has been desconected.
